@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Monumento ISC · Realidad aumentada</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    body { background: #171b25; color: #fff; font: 16px system-ui, sans-serif; }
+    .guide {
+      position: fixed;
+      z-index: 10;
+      top: max(1rem, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      box-sizing: border-box;
+      width: min(32rem, calc(100% - 2rem));
+      padding: .9rem 1.1rem;
+      border: 1px solid #ffffff40;
+      border-radius: .8rem;
+      background: #171b25ed;
+      box-shadow: 0 4px 24px #0005;
+    }
+    h1 { margin: 0; font-size: 1.05rem; }
+    p { margin: .35rem 0; }
+    a { color: #a5d9ff; }
+  </style>
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <script src="https://raw.githack.com/AR-js-org/AR.js/3.4.7/aframe/build/aframe-ar.js" onerror="window.arScriptError = true"></script>
+</head>
+<body>
+  <header class="guide">
+    <h1>Monumento ISC</h1>
+    <p id="status" role="status" aria-live="polite">Permite el acceso a la cámara y apunta al marcador.</p>
+    <a href="./default-marker.png" target="_blank" rel="noopener">Abrir marcador para imprimir</a>
+  </header>
+  <a-scene embedded
+           arjs="sourceType: webcam; detectionMode: mono; patternRatio: 0.5; debugUIEnabled: false;"
+           renderer="antialias: true; alpha: true;"
+           vr-mode-ui="enabled: false"
+           device-orientation-permission-ui="enabled: false"
+           loading-screen="enabled: false">
+    <a-marker id="marker" type="pattern" url="./monumento.patt" emitevents="true"
+              smooth="true" smoothCount="5" smoothTolerance="0.01" smoothThreshold="2">
+      <a-entity id="monument" gltf-model="url(./monumento_isc.glb)"
+                position="-0.0376 -0.0038 0.0154" scale="0.63 0.63 0.63"></a-entity>
+    </a-marker>
+    <a-entity camera></a-entity>
+  </a-scene>
+  <script>
+    const status = document.querySelector('#status');
+    const marker = document.querySelector('#marker');
+    const monument = document.querySelector('#monument');
+    let cameraReady = false;
+    let markerVisible = false;
+    let modelReady = false;
+    let error = '';
+
+    function updateStatus() {
+      if (error) status.textContent = error;
+      else if (!cameraReady && !markerVisible) status.textContent = 'Permite el acceso a la cámara y apunta al marcador.';
+      else if (!markerVisible) status.textContent = 'Apunta al marcador completo, incluido el borde negro.';
+      else if (!modelReady) status.textContent = 'Marcador detectado. Cargando el monumento…';
+      else status.textContent = 'Monumento detectado. Mueve el teléfono para verlo desde otros ángulos.';
+    }
+
+    window.addEventListener('camera-init', () => { cameraReady = true; updateStatus(); });
+    window.addEventListener('camera-error', () => {
+      error = 'Revisa el permiso de cámara en Safari y vuelve a abrir el enlace HTTPS.';
+      updateStatus();
+    });
+    marker.addEventListener('markerFound', () => { markerVisible = true; updateStatus(); });
+    marker.addEventListener('markerLost', () => { markerVisible = false; updateStatus(); });
+    monument.addEventListener('model-loaded', () => { modelReady = true; updateStatus(); });
+    monument.addEventListener('model-error', () => {
+      error = 'El modelo no cargó. Comprueba que monumento_isc.glb esté junto a index.html.';
+      updateStatus();
+    });
+
+    if (!window.AFRAME || window.arScriptError) {
+      error = 'No se pudo cargar la realidad aumentada. Comprueba tu conexión y recarga la página.';
+    } else if (!window.isSecureContext || location.protocol === 'file:') {
+      error = 'Abre el enlace HTTPS de GitHub Pages para usar la cámara.';
+    }
+    updateStatus();
+  </script>
+</body>
+</html>
