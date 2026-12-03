@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Monumento ISC · Palma abierta</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    body { background: #171b25; color: #fff; font: 16px system-ui, sans-serif; }
+    main, video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    video { object-fit: cover; }
+    canvas { pointer-events: none; }
+    header {
+      position: fixed; z-index: 2; inset: max(1rem, env(safe-area-inset-top)) 0 auto;
+      box-sizing: border-box; width: min(31rem, calc(100% - 2rem)); margin: auto;
+      padding: .8rem 1rem; border: 1px solid #ffffff40; border-radius: .8rem;
+      background: #171b25ed;
+    }
+    h1 { margin: 0; font-size: 1.05rem; }
+    p { margin: .45rem 0; }
+    a { color: #a5d9ff; }
+    button { font: inherit; margin-right: .7rem; padding: .45rem .7rem; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <header>
+    <h1>Monumento ISC con la mano</h1>
+    <p id="status" role="status" aria-live="polite">Activa la cámara trasera y muestra tu palma abierta.</p>
+    <button id="start" type="button">Activar cámara trasera</button>
+    <a href="./?v=3">Volver al marcador</a>
+  </header>
+  <main id="view"><video autoplay muted playsinline></video></main>
+  <script type="module">
+    const status = document.querySelector('#status');
+    const start = document.querySelector('#start');
+    const view = document.querySelector('#view');
+    const video = view.querySelector('video');
+    const visionBase = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+    const gestureModel = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
+    const sample = document.createElement('canvas');
+    const sampleContext = sample.getContext('2d', { alpha: false });
+    let stream, recognizer, renderer, scene, camera, anchor, rise;
+    let frame = 0;
+    let lastSample = -Infinity;
+    let lastVideoTime = -1;
+    let lastOpen = -Infinity;
+    let openSince = null;
+    let appeared = null;
+    let targetX = 0, targetY = 0, targetScale = 1, currentScale = 1;
+    let lastFrame = 0;
+    let session = 0;
+
+    function report(message) {
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    function fingersExtended(points, width, height) {
+      const point = (i) => [points[i].x * width, points[i].y * height];
+      const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const wrist = point(0);
+      return [5, 9, 13, 17].every((index) => {
+        const base = point(index), bend = point(index + 1), tip = point(index + 3);
+        const path = distance(base, bend) + distance(bend, tip);
+        return path > 0 &&
+          distance(base, tip) / path > 0.87 &&
+          distance(wrist, tip) > 1.17 * distance(wrist, bend) &&
+          distance(base, tip) > 0.43 * distance(wrist, base);
+      });
+    }
+
+    function setupScene(THREE, model) {
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+      renderer.setClearColor(0x000000, 0);
+      view.append(renderer.domElement);
+      scene = new THREE.Scene();
+      camera = new THREE.OrthographicCamera(0, 1, 1, 0, 0.1, 1000);
+      camera.position.z = 500;
+      scene.add(new THREE.HemisphereLight(0xffffff, 0xa9aac4, 2.1));
+      const key = new THREE.DirectionalLight(0xffffff, 1.25);
+      key.position.set(-2, 4, 6);
+      scene.add(key);
+
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      model.position.sub(new THREE.Vector3(center.x, box.min.y, center.z));
+      const tilt = new THREE.Group();
+      tilt.rotation.set(0.30, -0.32, 0);
+      tilt.scale.setScalar(1 / size.x);
+      tilt.add(model);
+      rise = new THREE.Group();
+      rise.add(tilt);
+      anchor = new THREE.Group();
+      anchor.visible = false;
+      anchor.add(rise);
+      scene.add(anchor);
+      resize();
+      window.addEventListener('resize', resize);
+    }
+
+    function resize() {
+      camera.right = view.clientWidth;
+      camera.top = view.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(view.clientWidth, view.clientHeight, false);
+    }
+
+    function track(time) {
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
+          video.currentTime === lastVideoTime || time - lastSample < 75) return;
+      lastSample = time;
+      lastVideoTime = video.currentTime;
+      const factor = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+      const sampleWidth = Math.round(video.videoWidth * factor);
+      const sampleHeight = Math.round(video.videoHeight * factor);
+      if (sample.width !== sampleWidth || sample.height !== sampleHeight) {
+        sample.width = sampleWidth;
+        sample.height = sampleHeight;
+      }
+      sampleContext.drawImage(video, 0, 0, sampleWidth, sampleHeight);
+      const result = recognizer.recognizeForVideo(sample, time);
+      const palm = result.gestures[0]?.[0];
+      const points = result.landmarks[0];
+      const open = points && ((palm?.categoryName === 'Open_Palm' && palm.score >= 0.48) ||
+        fingersExtended(points, sampleWidth, sampleHeight));
+      if (!open) {
+        openSince = null;
+        if (appeared === null) report(points
+          ? 'Detecté tu mano. Muéstrame la palma y extiende los dedos.'
+          : 'Buscando tu mano. Coloca la palma completa frente a la cámara trasera.');
+        return;
+      }
+      openSince ??= time;
+      if (appeared === null && time - openSince < 100) return;
+
+      const width = view.clientWidth, height = view.clientHeight;
+      const fit = Math.max(width / video.videoWidth, height / video.videoHeight);
+      const videoWidth = video.videoWidth * fit, videoHeight = video.videoHeight * fit;
+      const wrist = points[0], middle = points[9], index = points[5], pinky = points[17];
+      const palmX = (wrist.x + middle.x + index.x + pinky.x) / 4;
+      const palmY = (wrist.y + middle.y + index.y + pinky.y) / 4;
+      const palmWidth = Math.hypot((index.x - pinky.x) * videoWidth, (index.y - pinky.y) * videoHeight);
+      targetX = palmX * videoWidth + (width - videoWidth) / 2;
+      targetY = height - (palmY * videoHeight + (height - videoHeight) / 2);
+      targetScale = Math.min(width * 0.54, Math.max(width * 0.20, palmWidth * 2.2));
+      lastOpen = time;
+      if (appeared === null) {
+        anchor.position.set(targetX, targetY, 0);
+        appeared = time;
+        currentScale = targetScale;
+        status.textContent = 'Palma detectada. Mueve la mano despacio para verlo seguirla.';
+      }
+    }
+
+    function draw(time) {
+      try {
+        track(time);
+        if (time - lastOpen > 400 && appeared !== null) {
+          appeared = null;
+          report('Vuelve a mostrar la palma abierta frente a la cámara trasera.');
+        }
+        anchor.visible = appeared !== null;
+        if (anchor.visible) {
+          const alpha = 1 - Math.exp(-Math.min(time - lastFrame, 50) / 95);
+          anchor.position.x += (targetX - anchor.position.x) * alpha;
+          anchor.position.y += (targetY - anchor.position.y) * alpha;
+          currentScale += (targetScale - currentScale) * alpha;
+          const progress = Math.min((time - appeared) / 650, 1);
+          const eased = 1 - (1 - progress) ** 3;
+          rise.position.y = currentScale * 0.18 * eased;
+          rise.scale.setScalar(currentScale * (0.15 + 0.85 * eased));
+        }
+        lastFrame = time;
+        renderer.render(scene, camera);
+        frame = requestAnimationFrame(draw);
+      } catch (error) {
+        stop();
+        status.textContent = 'Se interrumpió el seguimiento. Vuelve a activar la cámara.';
+        console.error(error);
+      }
+    }
+
+    function stop() {
+      session += 1;
+      cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+      video.srcObject = null;
+      recognizer?.close();
+      recognizer = null;
+      renderer?.domElement.remove();
+      renderer?.dispose();
+      renderer = null;
+      window.removeEventListener('resize', resize);
+      lastVideoTime = -1;
+      lastSample = lastOpen = -Infinity;
+      appeared = openSince = null;
+      start.disabled = false;
+      start.hidden = false;
+    }
+
+    start.addEventListener('click', async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status.textContent = 'Abre el enlace HTTPS publicado y permite el acceso a la cámara.';
+        return;
+      }
+      start.disabled = true;
+      status.textContent = 'Activando cámara…';
+      let stage = 'camera';
+      const activeSession = ++session;
+      try {
+        const feed = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        if (activeSession !== session) {
+          feed.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = feed;
+        if (stream.getVideoTracks()[0]?.getSettings().facingMode === 'user') {
+          throw new Error('Rear camera unavailable');
+        }
+        video.srcObject = stream;
+        await video.play();
+        stage = 'runtime';
+        report('Cargando el motor de realidad aumentada…');
+        const [THREE, { GLTFLoader }, { FilesetResolver, GestureRecognizer }] = await Promise.all([
+          import('three'),
+          import('https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/loaders/GLTFLoader.js'),
+          import(`${visionBase}/vision_bundle.mjs`)
+        ]);
+        if (activeSession !== session) return;
+        stage = 'monument';
+        report('Cargando el monumento…');
+        const loader = new GLTFLoader();
+        const gltf = await loader.loadAsync('./monumento_isc_ligero.glb')
+          .catch(() => loader.loadAsync('./monumento_isc.glb'));
+        if (activeSession !== session) return;
+        stage = 'detector';
+        report('Cargando el detector de manos…');
+        const files = await FilesetResolver.forVisionTasks(`${visionBase}/wasm`);
+        const detector = await GestureRecognizer.createFromOptions(files, {
+          baseOptions: { modelAssetPath: gestureModel, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numHands: 1,
+          minHandDetectionConfidence: 0.45,
+          minHandPresenceConfidence: 0.45
+        });
+        if (activeSession !== session) {
+          detector.close();
+          return;
+        }
+        recognizer = detector;
+        stage = 'display';
+        setupScene(THREE, gltf.scene);
+        start.hidden = true;
+        report('Buscando tu mano. Coloca la palma completa frente a la cámara trasera.');
+        frame = requestAnimationFrame(draw);
+      } catch (error) {
+        if (activeSession !== session) return;
+        stop();
+        const messages = {
+          camera: error.message === 'Rear camera unavailable'
+            ? 'No se pudo seleccionar la cámara trasera. Abre esta página en Safari en tu iPhone.'
+            : 'No se pudo activar la cámara. Revisa el permiso de cámara en Safari.',
+          runtime: 'Falló la descarga del motor 3D. Revisa tu conexión y vuelve a intentar.',
+          monument: 'No se pudo abrir el archivo del monumento. Recarga con Wi-Fi.',
+          detector: 'El detector de manos no pudo iniciar. Recarga Safari y vuelve a intentar.',
+          display: 'Safari no pudo iniciar la vista 3D. Cierra otras pestañas y vuelve a intentar.'
+        };
+        report(messages[stage]);
+        console.error(stage, error);
+      }
+    });
+    window.addEventListener('pagehide', stop);
+  </script>
+</body>
+</html>
