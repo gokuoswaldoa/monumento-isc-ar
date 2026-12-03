@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Monumento ISC · Realidad aumentada</title>
+  <title>Práctica de realidad aumentada · ISC</title>
   <style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body { background: #171b25; color: #fff; font: 16px system-ui, sans-serif; }
@@ -23,6 +23,11 @@
       font: inherit; cursor: pointer;
     }
     button:disabled { opacity: .5; cursor: default; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0 .4rem; }
+    .controls[hidden], #detail[hidden], #drag-surface[hidden] { display: none; }
+    #drag-surface { position: fixed; inset: 0; z-index: 5; touch-action: none; cursor: grab; }
+    #drag-surface:active { cursor: grabbing; }
+    button[aria-pressed=true] { background: #a5d9ff; color: #172131; }
   </style>
   <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
   <script src="https://raw.githack.com/AR-js-org/AR.js/3.4.7/aframe/build/aframe-ar.js" onerror="window.arScriptError = true"></script>
@@ -35,103 +40,85 @@
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) location.reload();
     });
-    if (window.AFRAME) AFRAME.registerComponent('pose-estable', {
-      init() {
-        this.marker = document.querySelector('#marker');
-        this.rise = document.querySelector('#rise');
-        this.model = document.querySelector('#monument');
-        this.lastSeen = -Infinity;
-        this.visibleSince = null;
-        this.ready = false;
-        this.replay = document.querySelector('#replay');
-        this.replay.addEventListener('click', () => {
-          this.visibleSince = this.el.sceneEl.time;
-        });
-        this.status = document.querySelector('#status');
-        const show = (message) => { this.status.textContent = message; };
-
-        const sources = ['./monumento_isc_ligero.glb', './monumento_isc.glb'];
-        let sourceIndex = 0;
-        const loadModel = () => {
-          const url = new URL(sources[sourceIndex], location.href);
-          this.model.setAttribute('gltf-model', `url(${url.href})`);
-        };
-        this.model.addEventListener('model-loaded', () => { this.ready = true; });
-        this.model.addEventListener('model-error', () => {
-          sourceIndex += 1;
-          if (sourceIndex < sources.length) loadModel();
-          else show('No se pudo cargar el monumento. Recarga la página con buena conexión.');
-        });
-        window.addEventListener('camera-error', () => {
-          show('Revisa el permiso de cámara en Safari y vuelve a abrir la página.');
-        });
-        if (window.arScriptError) show('No se pudo cargar el detector del marcador. Recarga con conexión.');
-        else if (!window.isSecureContext || location.protocol === 'file:') {
-          show('Abre la página publicada en GitHub Pages para usar la cámara.');
-        } else loadModel();
-      },
-      tick(time, delta) {
-        const source = this.marker.object3D;
-        const anchor = this.el.object3D;
-        const tracked = source.visible && source.position.lengthSq() > 0;
-        if (tracked) {
-          if (time - this.lastSeen > 350) {
-            anchor.position.copy(source.position);
-            anchor.quaternion.copy(source.quaternion);
-            anchor.scale.copy(source.scale);
-          } else {
-            const alpha = 1 - Math.exp(-Math.min(delta || 16, 50) / 92);
-            anchor.position.lerp(source.position, alpha);
-            anchor.quaternion.slerp(source.quaternion, alpha);
-            anchor.scale.lerp(source.scale, alpha);
-          }
-          this.lastSeen = time;
-        }
-
-        if (!this.ready || time - this.lastSeen > 350) {
-          if (this.visibleSince !== null) {
-            this.status.textContent = 'Apunta al marcador completo, incluido el borde negro.';
-          }
-          this.visibleSince = null;
-          this.replay.disabled = true;
-          anchor.visible = false;
-          return;
-        }
-
-        if (this.visibleSince === null) {
-          this.visibleSince = time;
-          this.replay.disabled = false;
-          this.status.textContent = 'Monumento detectado. Mantén el marcador en la cámara.';
-        }
-        const progress = Math.max(0, Math.min((time - this.visibleSince) / 1500, 1));
-        const reveal = Math.min(progress / 0.72, 1);
-        const grow = reveal ** 2 * (3 - 2 * reveal);
-        const lift = Math.sin(Math.PI * Math.sqrt(progress)) * (1 - progress);
-        anchor.visible = true;
-        this.rise.object3D.position.y = -0.32 * (1 - grow) + 0.88 * lift;
-        this.rise.object3D.rotation.y = -0.65 * (1 - grow);
-        this.rise.object3D.scale.setScalar(0.07 + 0.93 * grow);
-      }
-    });
   </script>
+  <script src="./escena-ar.js?v=5"></script>
 </head>
 <body>
   <header>
-    <h1>Monumento ISC</h1>
-    <p id="status" role="status" aria-live="polite">Permite la cámara y apunta al marcador.</p>
-    <nav aria-label="Modos de realidad aumentada">
-      <a href="./default-marker.png" target="_blank" rel="noopener">Marcador para imprimir</a>
+    <h1>Práctica de realidad aumentada</h1>
+    <p id="status" role="status">Permite la cámara y apunta a un patrón completo.</p>
+    <nav aria-label="Material y otros modos">
+      <a href="./patrones.html">Patrones para dibujar o imprimir</a>
       <a href="./mano.html?v=4">Probar con mi mano</a>
     </nav>
-    <button id="replay" type="button" disabled>Repetir animación</button>
+    <div id="monument-controls" class="controls" role="group" aria-label="Controles del monumento" hidden>
+      <button id="left" type="button">Girar ←</button>
+      <button id="right" type="button">Girar →</button>
+      <button id="reset" type="button">Vista inicial</button>
+      <button id="replay" type="button">Repetir animación</button>
+    </div>
+    <div id="ine-controls" class="controls" role="group" aria-label="Partes de la credencial" hidden>
+      <button type="button" data-topic="photo" aria-pressed="true">Fotografía</button>
+      <button type="button" data-topic="expiry" aria-pressed="false">Vigencia</button>
+      <button type="button" data-topic="security" aria-pressed="false">Seguridad</button>
+    </div>
+    <p id="detail" aria-live="polite" hidden></p>
   </header>
+  <div id="drag-surface" aria-hidden="true" hidden></div>
   <a-scene embedded arjs="sourceType: webcam; detectionMode: mono; patternRatio: 0.5; debugUIEnabled: false;"
            renderer="antialias: true; alpha: true;" vr-mode-ui="enabled: false"
-           device-orientation-permission-ui="enabled: false" loading-screen="enabled: false">
-    <a-marker id="marker" type="pattern" url="./monumento.patt" smooth="false"></a-marker>
-    <a-entity id="pose" pose-estable visible="false">
-      <a-entity id="rise">
-        <a-entity id="monument" position="-0.1314 -0.0134 0.0537" scale="2.20 2.20 2.20"></a-entity>
+           device-orientation-permission-ui="enabled: false" loading-screen="enabled: false" track-patterns>
+    <a-marker data-target="monument" type="pattern" url="./monumento.patt"></a-marker>
+    <a-marker data-target="monument" type="pattern" url="./monumento_cuaderno.patt"></a-marker>
+    <a-marker data-target="ine" type="pattern" url="./patron_ine.patt"></a-marker>
+    <a-marker data-target="ine" type="pattern" url="./ine_cuaderno.patt"></a-marker>
+    <a-entity id="pose" visible="false">
+      <a-entity id="monument-content" visible="false">
+        <a-entity id="monument-rise">
+          <a-entity id="monument-yaw">
+            <a-entity position="0 1.16 0">
+              <a-entity id="monument-tilt">
+                <a-entity id="monument" position="-0.1314 -1.1734 0.0537" scale="2.20 2.20 2.20"></a-entity>
+              </a-entity>
+            </a-entity>
+          </a-entity>
+        </a-entity>
+      </a-entity>
+      <a-entity id="ine-content" visible="false">
+        <a-entity id="ine-rise">
+          <a-box position="0 0.12 0.10" width="1.48" height="0.22" depth="0.92"
+                 material="shader: flat; color: #173558"></a-box>
+          <a-box position="0 0.25 0.10" width="1.40" height="0.04" depth="0.84"
+                 material="shader: flat; color: #356aa3"></a-box>
+          <a-entity id="symbols" position="0 0.46 0.08">
+            <a-entity id="photo">
+              <a-box position="0 0.30 0" width="0.70" height="0.63" depth="0.10"
+                     material="shader: flat; color: #79caff"></a-box>
+              <a-sphere position="0 0.40 0.06" radius="0.095"
+                        material="shader: flat; color: #102844"></a-sphere>
+              <a-box position="0 0.22 0.06" width="0.30" height="0.12" depth="0.025"
+                     material="shader: flat; color: #102844"></a-box>
+            </a-entity>
+            <a-entity id="expiry" visible="false">
+              <a-box position="0 0.30 0" width="0.66" height="0.62" depth="0.10"
+                     material="shader: flat; color: #d6f3ff"></a-box>
+              <a-box position="0 0.54 0.01" width="0.66" height="0.14" depth="0.12"
+                     material="shader: flat; color: #589ae3"></a-box>
+              <a-box position="0 0.34 0.06" width="0.42" height="0.04" depth="0.025"
+                     material="shader: flat; color: #1e416a"></a-box>
+              <a-box position="0 0.23 0.06" width="0.42" height="0.04" depth="0.025"
+                     material="shader: flat; color: #1e416a"></a-box>
+            </a-entity>
+            <a-entity id="security" visible="false">
+              <a-box position="0 0.18 0" width="0.48" height="0.36" depth="0.17"
+                     material="shader: flat; color: #70e4c5"></a-box>
+              <a-torus position="0 0.42 0" radius="0.16" radius-tubular="0.037"
+                       material="shader: flat; color: #b7ffee"></a-torus>
+              <a-sphere position="0 0.18 0.09" radius="0.042"
+                        material="shader: flat; color: #173558"></a-sphere>
+            </a-entity>
+          </a-entity>
+        </a-entity>
       </a-entity>
     </a-entity>
     <a-entity camera></a-entity>
