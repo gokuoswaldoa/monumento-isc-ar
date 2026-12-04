@@ -1,0 +1,26 @@
+/* AR.js writes sizes and offsets for a cropped, full-screen feed. */
+body {
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+}
+
+#arjs-video, a-scene[embedded] {
+  position: fixed !important;
+  inset: 50% auto auto 50% !important;
+  margin: 0 !important;
+  width: min(100vw, calc(100vh * var(--camera-ratio, 1.333333))) !important;
+  height: min(100vh, calc(100vw / var(--camera-ratio, 1.333333))) !important;
+  width: min(100vw, calc(100dvh * var(--camera-ratio, 1.333333))) !important;
+  height: min(100dvh, calc(100vw / var(--camera-ratio, 1.333333))) !important;
+  transform: translate(-50%, -50%);
+}
+
+#arjs-video { z-index: 0 !important; object-fit: contain; pointer-events: none; }
+a-scene[embedded] { z-index: 1; }
+a-scene[embedded] > canvas.a-canvas {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+}

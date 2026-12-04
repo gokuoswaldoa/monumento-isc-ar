@@ -8,18 +8,27 @@
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body { background: #171b25; color: #fff; font: 16px system-ui, sans-serif; }
     main, video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-    video { object-fit: cover; }
+    main { touch-action: none; }
+    video { object-fit: contain; }
     canvas { pointer-events: none; }
     header {
       position: fixed; z-index: 2; inset: max(1rem, env(safe-area-inset-top)) 0 auto;
       box-sizing: border-box; width: min(31rem, calc(100% - 2rem)); margin: auto;
       padding: .8rem 1rem; border: 1px solid #ffffff40; border-radius: .8rem;
       background: #171b25ed;
+      max-height: calc(100% - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      overflow: auto;
     }
     h1 { margin: 0; font-size: 1.05rem; }
     p { margin: .45rem 0; }
     a { color: #a5d9ff; }
     button { font: inherit; margin-right: .7rem; padding: .45rem .7rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+    .controls button {
+      margin: 0; background: transparent; color: #a5d9ff; border: 1px solid #a5d9ff66;
+      border-radius: .4rem; cursor: pointer;
+    }
+    .controls button:disabled { opacity: .5; cursor: default; }
   </style>
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js" } }
@@ -28,9 +37,15 @@
 <body>
   <header>
     <h1>Monumento ISC con la mano</h1>
-    <p id="status" role="status" aria-live="polite">Activa la cámara trasera y muestra tu palma abierta.</p>
-    <button id="start" type="button">Activar cámara trasera</button>
+    <p id="status" role="status" aria-live="polite">Activa la cámara y muestra tu palma abierta.</p>
+    <button id="start" type="button">Activar cámara</button>
     <a href="./?v=4">Volver al marcador</a>
+    <div class="controls" role="group" aria-label="Controles del monumento">
+      <button id="left" type="button" disabled>Girar ←</button>
+      <button id="right" type="button" disabled>Girar →</button>
+      <button id="reset" type="button" disabled>Vista inicial</button>
+      <button id="replay" type="button" disabled>Repetir animación</button>
+    </div>
   </header>
   <main id="view"><video autoplay muted playsinline></video></main>
   <script type="module">
@@ -42,7 +57,10 @@
     const gestureModel = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
     const sample = document.createElement('canvas');
     const sampleContext = sample.getContext('2d', { alpha: false });
-    let stream, recognizer, renderer, scene, camera, anchor, rise;
+    const controls = [...document.querySelectorAll('.controls button')];
+    let stream, recognizer, renderer, scene, camera, anchor, rise, yaw, tilt;
+    let revealStart = null;
+    let pointer = null;
     let frame = 0;
     let lastSample = -Infinity;
     let lastVideoTime = -1;
@@ -52,6 +70,40 @@
     let targetX = 0, targetY = 0, targetScale = 1, currentScale = 1;
     let lastFrame = 0;
     let session = 0;
+
+    function enableControls(enabled) {
+      for (const button of controls) button.disabled = !enabled;
+      if (!enabled) pointer = null;
+    }
+
+    function rotate(horizontal, vertical = 0) {
+      yaw.rotation.y += horizontal;
+      tilt.rotation.x = Math.max(-Math.PI / 2.4, Math.min(Math.PI / 2.4, tilt.rotation.x + vertical));
+    }
+
+    document.querySelector('#left').addEventListener('click', () => rotate(-Math.PI / 4));
+    document.querySelector('#right').addEventListener('click', () => rotate(Math.PI / 4));
+    document.querySelector('#reset').addEventListener('click', () => {
+      yaw.rotation.y = -0.32;
+      tilt.rotation.x = 0.30;
+    });
+    document.querySelector('#replay').addEventListener('click', () => { revealStart = null; });
+    view.addEventListener('pointerdown', (event) => {
+      if (appeared === null || pointer || event.button !== 0) return;
+      pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      view.setPointerCapture(event.pointerId);
+    });
+    view.addEventListener('pointermove', (event) => {
+      if (pointer?.id !== event.pointerId) return;
+      rotate((event.clientX - pointer.x) * 0.012, (event.clientY - pointer.y) * 0.010);
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+    });
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      view.addEventListener(name, (event) => {
+        if (pointer?.id === event.pointerId) pointer = null;
+      });
+    }
 
     function report(message) {
       if (status.textContent !== message) status.textContent = message;
@@ -88,12 +140,15 @@
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
       model.position.sub(new THREE.Vector3(center.x, box.min.y, center.z));
-      const tilt = new THREE.Group();
-      tilt.rotation.set(0.30, -0.32, 0);
+      tilt = new THREE.Group();
+      tilt.rotation.x = 0.30;
       tilt.scale.setScalar(1 / size.x);
       tilt.add(model);
+      yaw = new THREE.Group();
+      yaw.rotation.y = -0.32;
+      yaw.add(tilt);
       rise = new THREE.Group();
-      rise.add(tilt);
+      rise.add(yaw);
       anchor = new THREE.Group();
       anchor.visible = false;
       anchor.add(rise);
@@ -131,14 +186,14 @@
         openSince = null;
         if (appeared === null) report(points
           ? 'Detecté tu mano. Muéstrame la palma y extiende los dedos.'
-          : 'Buscando tu mano. Coloca la palma completa frente a la cámara trasera.');
+          : 'Buscando tu mano. Coloca la palma completa frente a la cámara.');
         return;
       }
       openSince ??= time;
       if (appeared === null && time - openSince < 100) return;
 
       const width = view.clientWidth, height = view.clientHeight;
-      const fit = Math.max(width / video.videoWidth, height / video.videoHeight);
+      const fit = Math.min(width / video.videoWidth, height / video.videoHeight);
       const videoWidth = video.videoWidth * fit, videoHeight = video.videoHeight * fit;
       const wrist = points[0], middle = points[9], index = points[5], pinky = points[17];
       const palmX = (wrist.x + middle.x + index.x + pinky.x) / 4;
@@ -146,13 +201,15 @@
       const palmWidth = Math.hypot((index.x - pinky.x) * videoWidth, (index.y - pinky.y) * videoHeight);
       targetX = palmX * videoWidth + (width - videoWidth) / 2;
       targetY = height - (palmY * videoHeight + (height - videoHeight) / 2);
-      targetScale = Math.min(width * 0.78, Math.max(width * 0.29, palmWidth * 3.2));
+      targetScale = Math.min(videoWidth * 0.78, Math.max(videoWidth * 0.29, palmWidth * 3.2));
       lastOpen = time;
       if (appeared === null) {
         anchor.position.set(targetX, targetY, 0);
         appeared = time;
+        revealStart = null;
+        enableControls(true);
         currentScale = targetScale;
-        status.textContent = 'Palma detectada. Mueve la mano despacio para verlo seguirla.';
+        status.textContent = 'Palma detectada. Usa los botones o arrastra para girar el monumento.';
       }
     }
 
@@ -161,7 +218,8 @@
         track(time);
         if (time - lastOpen > 400 && appeared !== null) {
           appeared = null;
-          report('Vuelve a mostrar la palma abierta frente a la cámara trasera.');
+          enableControls(false);
+          report('Vuelve a mostrar la palma abierta frente a la cámara.');
         }
         anchor.visible = appeared !== null;
         if (anchor.visible) {
@@ -169,7 +227,8 @@
           anchor.position.x += (targetX - anchor.position.x) * alpha;
           anchor.position.y += (targetY - anchor.position.y) * alpha;
           currentScale += (targetScale - currentScale) * alpha;
-          const progress = Math.min((time - appeared) / 650, 1);
+          revealStart ??= time;
+          const progress = Math.min((time - revealStart) / 650, 1);
           const eased = 1 - (1 - progress) ** 3;
           rise.position.y = currentScale * 0.18 * eased;
           rise.scale.setScalar(currentScale * (0.15 + 0.85 * eased));
@@ -198,6 +257,7 @@
       lastVideoTime = -1;
       lastSample = lastOpen = -Infinity;
       appeared = openSince = null;
+      enableControls(false);
       start.disabled = false;
       start.hidden = false;
     }
@@ -221,9 +281,6 @@
           return;
         }
         stream = feed;
-        if (stream.getVideoTracks()[0]?.getSettings().facingMode === 'user') {
-          throw new Error('Rear camera unavailable');
-        }
         video.srcObject = stream;
         await video.play();
         stage = 'runtime';
@@ -258,19 +315,17 @@
         stage = 'display';
         setupScene(THREE, gltf.scene);
         start.hidden = true;
-        report('Buscando tu mano. Coloca la palma completa frente a la cámara trasera.');
+        report('Buscando tu mano. Coloca la palma completa frente a la cámara.');
         frame = requestAnimationFrame(draw);
       } catch (error) {
         if (activeSession !== session) return;
         stop();
         const messages = {
-          camera: error.message === 'Rear camera unavailable'
-            ? 'No se pudo seleccionar la cámara trasera. Abre esta página en Safari en tu iPhone.'
-            : 'No se pudo activar la cámara. Revisa el permiso de cámara en Safari.',
+          camera: 'No se pudo activar la cámara. Revisa el permiso de cámara en el navegador.',
           runtime: 'Falló la descarga del motor 3D. Revisa tu conexión y vuelve a intentar.',
           monument: 'No se pudo abrir el archivo del monumento. Recarga con Wi-Fi.',
-          detector: 'El detector de manos no pudo iniciar. Recarga Safari y vuelve a intentar.',
-          display: 'Safari no pudo iniciar la vista 3D. Cierra otras pestañas y vuelve a intentar.'
+          detector: 'El detector de manos no pudo iniciar. Recarga la página y vuelve a intentar.',
+          display: 'El navegador no pudo iniciar la vista 3D. Cierra otras pestañas y vuelve a intentar.'
         };
         report(messages[stage]);
         console.error(stage, error);
