@@ -27,7 +27,7 @@
       this.yaw = group('monument-yaw');
       this.tilt = group('monument-tilt');
       this.status = byId('status');
-      this.monumentControls = byId('monument-controls');
+      this.monumentButtons = byId('monument-controls').querySelectorAll('button');
       this.ineControls = byId('ine-controls');
       this.detail = byId('detail');
       this.dragSurface = byId('drag-surface');
@@ -124,7 +124,8 @@
       this.pose.visible = monument || ine;
       this.contents.monument.visible = monument;
       this.contents.ine.visible = ine;
-      this.monumentControls.hidden = this.dragSurface.hidden = !monument;
+      for (const button of this.monumentButtons) button.disabled = !monument;
+      this.dragSurface.hidden = !monument;
       this.ineControls.hidden = this.detail.hidden = !ine;
       this.status.textContent = monument
         ? 'Monumento detectado. Arrastra sobre el video para girarlo e inclinarlo.'

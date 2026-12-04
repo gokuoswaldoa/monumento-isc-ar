@@ -12,6 +12,8 @@
       box-sizing: border-box; width: min(31rem, calc(100% - 2rem)); margin: auto;
       padding: .8rem 1rem; border: 1px solid #ffffff40; border-radius: .8rem;
       background: #171b25ed;
+      max-height: calc(100% - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      overflow: auto;
     }
     h1 { margin: 0; font-size: 1.05rem; }
     p { margin: .35rem 0; }
@@ -41,7 +43,7 @@
       if (event.persisted) location.reload();
     });
   </script>
-  <script src="./escena-ar.js?v=5"></script>
+  <script src="./escena-ar.js?v=6"></script>
 </head>
 <body>
   <header>
@@ -50,12 +52,13 @@
     <nav aria-label="Material y otros modos">
       <a href="./patrones.html">Patrones para dibujar o imprimir</a>
       <a href="./mano.html?v=4">Probar con mi mano</a>
+      <a href="./vista-3d.html">Ver y girar sin marcador</a>
     </nav>
-    <div id="monument-controls" class="controls" role="group" aria-label="Controles del monumento" hidden>
-      <button id="left" type="button">Girar ←</button>
-      <button id="right" type="button">Girar →</button>
-      <button id="reset" type="button">Vista inicial</button>
-      <button id="replay" type="button">Repetir animación</button>
+    <div id="monument-controls" class="controls" role="group" aria-label="Controles del monumento">
+      <button id="left" type="button" disabled>Girar ←</button>
+      <button id="right" type="button" disabled>Girar →</button>
+      <button id="reset" type="button" disabled>Vista inicial</button>
+      <button id="replay" type="button" disabled>Repetir animación</button>
     </div>
     <div id="ine-controls" class="controls" role="group" aria-label="Partes de la credencial" hidden>
       <button type="button" data-topic="photo" aria-pressed="true">Fotografía</button>
