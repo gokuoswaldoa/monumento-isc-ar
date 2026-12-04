@@ -22,6 +22,7 @@
     h1 { margin: 0; font-size: 1.05rem; }
     p { margin: .45rem 0; }
     a { color: #a5d9ff; }
+    nav { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-top: .45rem; }
     button { font: inherit; margin-right: .7rem; padding: .45rem .7rem; }
     .controls { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
     .controls button {
@@ -29,35 +30,82 @@
       border-radius: .4rem; cursor: pointer;
     }
     .controls button:disabled { opacity: .5; cursor: default; }
+    .controls[hidden] { display: none; }
+    .controls button[aria-pressed="true"] { background: #a5d9ff; color: #172131; }
+    #ine-card {
+      position: absolute; top: 0; left: 0; width: min(15rem, 100%); box-sizing: border-box;
+      padding: .85rem 1rem; border: 2px solid #a5d9ff; border-radius: .8rem;
+      background: #173558; color: #fff; pointer-events: none; text-align: center;
+    }
+    #ine-card strong { display: block; font-size: 1.35rem; margin-top: .4rem; }
   </style>
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js" } }
   </script>
+  <script src="./ficha-ine.js"></script>
 </head>
 <body>
   <header>
-    <h1>Monumento ISC con la mano</h1>
+    <h1 id="title">Monumento ISC con la mano</h1>
     <p id="status" role="status" aria-live="polite">Activa la cámara y muestra tu palma abierta.</p>
     <button id="start" type="button">Activar cámara</button>
-    <a href="./?v=4">Volver al marcador</a>
-    <div class="controls" role="group" aria-label="Controles del monumento">
+    <nav>
+      <a id="marker-link" href="./">Volver al marcador</a>
+      <a id="hand-mode" href="./mano.html?modo=ine">Ver la INE con la mano</a>
+    </nav>
+    <div class="controls" id="monument-controls" role="group" aria-label="Controles del monumento">
       <button id="left" type="button" disabled>Girar ←</button>
       <button id="right" type="button" disabled>Girar →</button>
       <button id="reset" type="button" disabled>Vista inicial</button>
       <button id="replay" type="button" disabled>Repetir animación</button>
     </div>
+    <div class="controls" id="ine-controls" role="group" aria-label="Partes de la credencial" hidden>
+      <button type="button" data-topic="photo" aria-pressed="true" disabled>Fotografía</button>
+      <button type="button" data-topic="expiry" aria-pressed="false" disabled>Vigencia</button>
+      <button type="button" data-topic="security" aria-pressed="false" disabled>Seguridad</button>
+    </div>
+    <p id="ine-detail" role="status" hidden></p>
   </header>
-  <main id="view"><video autoplay muted playsinline></video></main>
+  <main id="view">
+    <video autoplay muted playsinline></video>
+    <div id="ine-card" aria-hidden="true" hidden>
+      Credencial para votar · Demostración
+      <strong id="ine-topic"></strong>
+    </div>
+  </main>
   <script type="module">
     const status = document.querySelector('#status');
     const start = document.querySelector('#start');
+    const header = document.querySelector('header');
     const view = document.querySelector('#view');
     const video = view.querySelector('video');
     const visionBase = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
     const gestureModel = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
     const sample = document.createElement('canvas');
     const sampleContext = sample.getContext('2d', { alpha: false });
-    const controls = [...document.querySelectorAll('.controls button')];
+    const ineMode = new URLSearchParams(location.search).get('modo') === 'ine';
+    const monumentControls = document.querySelector('#monument-controls');
+    const ineControls = document.querySelector('#ine-controls');
+    const controls = [...(ineMode ? ineControls : monumentControls).querySelectorAll('button')];
+    const card = document.querySelector('#ine-card');
+    const cardTopic = document.querySelector('#ine-topic');
+    const ineDetail = document.querySelector('#ine-detail');
+    let topic = 'photo';
+
+    if (ineMode) {
+      document.title = 'INE con la mano';
+      document.querySelector('#title').textContent = 'INE con la mano';
+      document.querySelector('#marker-link').href = './ine.html';
+      const modeLink = document.querySelector('#hand-mode');
+      modeLink.href = './mano.html?v=6';
+      modeLink.textContent = 'Ver el monumento con la mano';
+      monumentControls.hidden = true;
+      ineControls.hidden = false;
+      for (const button of controls) {
+        button.addEventListener('click', () => chooseTopic(button.dataset.topic));
+      }
+      chooseTopic(topic);
+    }
     let stream, recognizer, renderer, scene, camera, anchor, rise, yaw, tilt;
     let revealStart = null;
     let pointer = null;
@@ -73,7 +121,17 @@
 
     function enableControls(enabled) {
       for (const button of controls) button.disabled = !enabled;
+      if (ineMode) card.hidden = ineDetail.hidden = !enabled;
       if (!enabled) pointer = null;
+    }
+
+    function chooseTopic(nextTopic) {
+      topic = nextTopic;
+      for (const button of controls) {
+        button.setAttribute('aria-pressed', String(button.dataset.topic === topic));
+      }
+      cardTopic.textContent = fichaIne[topic].nombre;
+      ineDetail.textContent = fichaIne[topic].detalle;
     }
 
     function rotate(horizontal, vertical = 0) {
@@ -89,7 +147,7 @@
     });
     document.querySelector('#replay').addEventListener('click', () => { revealStart = null; });
     view.addEventListener('pointerdown', (event) => {
-      if (appeared === null || pointer || event.button !== 0) return;
+      if (ineMode || appeared === null || pointer || event.button !== 0) return;
       pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
       view.setPointerCapture(event.pointerId);
     });
@@ -204,12 +262,14 @@
       targetScale = Math.min(videoWidth * 0.78, Math.max(videoWidth * 0.29, palmWidth * 3.2));
       lastOpen = time;
       if (appeared === null) {
-        anchor.position.set(targetX, targetY, 0);
+        anchor?.position.set(targetX, targetY, 0);
         appeared = time;
         revealStart = null;
         enableControls(true);
         currentScale = targetScale;
-        status.textContent = 'Palma detectada. Usa los botones o arrastra para girar el monumento.';
+        status.textContent = ineMode
+          ? 'Palma detectada. Elige una parte de la credencial.'
+          : 'Palma detectada. Usa los botones o arrastra para girar el monumento.';
       }
     }
 
@@ -221,20 +281,30 @@
           enableControls(false);
           report('Vuelve a mostrar la palma abierta frente a la cámara.');
         }
-        anchor.visible = appeared !== null;
-        if (anchor.visible) {
-          const alpha = 1 - Math.exp(-Math.min(time - lastFrame, 50) / 95);
-          anchor.position.x += (targetX - anchor.position.x) * alpha;
-          anchor.position.y += (targetY - anchor.position.y) * alpha;
-          currentScale += (targetScale - currentScale) * alpha;
-          revealStart ??= time;
-          const progress = Math.min((time - revealStart) / 650, 1);
-          const eased = 1 - (1 - progress) ** 3;
-          rise.position.y = currentScale * 0.18 * eased;
-          rise.scale.setScalar(currentScale * (0.15 + 0.85 * eased));
+        if (ineMode) {
+          if (appeared !== null) {
+            const half = card.offsetWidth / 2;
+            const x = Math.max(half, Math.min(view.clientWidth - half, targetX));
+            const minimumY = Math.min(view.clientHeight, header.getBoundingClientRect().bottom + card.offsetHeight);
+            const y = Math.max(minimumY, view.clientHeight - targetY);
+            card.style.transform = `translate(${x - half}px, ${y - card.offsetHeight}px)`;
+          }
+        } else {
+          anchor.visible = appeared !== null;
+          if (anchor.visible) {
+            const alpha = 1 - Math.exp(-Math.min(time - lastFrame, 50) / 95);
+            anchor.position.x += (targetX - anchor.position.x) * alpha;
+            anchor.position.y += (targetY - anchor.position.y) * alpha;
+            currentScale += (targetScale - currentScale) * alpha;
+            revealStart ??= time;
+            const progress = Math.min((time - revealStart) / 650, 1);
+            const eased = 1 - (1 - progress) ** 3;
+            rise.position.y = currentScale * 0.18 * eased;
+            rise.scale.setScalar(currentScale * (0.15 + 0.85 * eased));
+          }
+          renderer.render(scene, camera);
         }
         lastFrame = time;
-        renderer.render(scene, camera);
         frame = requestAnimationFrame(draw);
       } catch (error) {
         stop();
@@ -284,21 +354,26 @@
         video.srcObject = stream;
         await video.play();
         stage = 'runtime';
-        report('Cargando el motor de realidad aumentada…');
-        const [THREE, { GLTFLoader }, { FilesetResolver, GestureRecognizer }] = await Promise.all([
-          import('three'),
-          import('https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/loaders/GLTFLoader.js'),
-          import(`${visionBase}/vision_bundle.mjs`)
-        ]);
-        if (activeSession !== session) return;
-        stage = 'monument';
-        report('Cargando el monumento…');
-        const loader = new GLTFLoader();
-        const gltf = await loader.loadAsync('./monumento_isc_ligero.glb')
-          .catch(() => loader.loadAsync('./monumento_isc.glb'));
+        let THREE, gltf;
+        if (!ineMode) {
+          report('Cargando el motor de realidad aumentada…');
+          const [three, { GLTFLoader }] = await Promise.all([
+            import('three'),
+            import('https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/loaders/GLTFLoader.js')
+          ]);
+          if (activeSession !== session) return;
+          THREE = three;
+          stage = 'monument';
+          report('Cargando el monumento…');
+          const loader = new GLTFLoader();
+          gltf = await loader.loadAsync('./monumento_isc_ligero.glb')
+            .catch(() => loader.loadAsync('./monumento_isc.glb'));
+        }
         if (activeSession !== session) return;
         stage = 'detector';
         report('Cargando el detector de manos…');
+        const { FilesetResolver, GestureRecognizer } = await import(`${visionBase}/vision_bundle.mjs`);
+        if (activeSession !== session) return;
         const files = await FilesetResolver.forVisionTasks(`${visionBase}/wasm`);
         const detector = await GestureRecognizer.createFromOptions(files, {
           baseOptions: { modelAssetPath: gestureModel, delegate: 'CPU' },
@@ -313,7 +388,7 @@
         }
         recognizer = detector;
         stage = 'display';
-        setupScene(THREE, gltf.scene);
+        if (!ineMode) setupScene(THREE, gltf.scene);
         start.hidden = true;
         report('Buscando tu mano. Coloca la palma completa frente a la cámara.');
         frame = requestAnimationFrame(draw);

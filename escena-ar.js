@@ -1,14 +1,19 @@
 (() => {
   const markerHold = 350;
   const lookStep = Math.PI / 4;
-  const scanMessage = 'Apunta a un patrón completo, incluido el borde negro.';
-  const details = {
-    photo: 'La fotografía ayuda a identificar a la persona titular.',
-    expiry: 'La vigencia indica hasta qué año es válida la credencial.',
-    security: 'La credencial incorpora elementos de seguridad que ayudan a verificar su autenticidad.'
-  };
+  const ineOnly = new URLSearchParams(location.search).get('modo') === 'ine';
+  const scanMessage = ineOnly
+    ? 'Apunta al patrón impreso o dibujado de la INE, incluido el borde negro.'
+    : 'Apunta a un patrón completo, incluido el borde negro.';
   const byId = (id) => document.getElementById(id);
   const clamp = (x, limit) => Math.max(-limit, Math.min(limit, x));
+
+  if (ineOnly) document.addEventListener('DOMContentLoaded', () => {
+    document.title = 'INE · Realidad aumentada';
+    byId('experience-title').textContent = 'Credencial para votar · Demostración AR';
+    byId('monument-controls').hidden = true;
+    byId('all-patterns').hidden = false;
+  }, { once: true });
 
   if (!window.AFRAME || window.arScriptError) {
     document.addEventListener('DOMContentLoaded', () => {
@@ -19,7 +24,7 @@
 
   AFRAME.registerComponent('track-patterns', {
     init() {
-      this.markers = Array.from(this.el.querySelectorAll('a-marker'));
+      this.markers = Array.from(this.el.querySelectorAll(ineOnly ? 'a-marker[data-target="ine"]' : 'a-marker'));
       this.pose = byId('pose').object3D;
       const group = (id) => byId(id).object3D;
       this.contents = { monument: group('monument-content'), ine: group('ine-content') };
@@ -39,7 +44,8 @@
       this.visibleSince = null;
       this.configureOrbit();
       this.configureTopics();
-      this.loadMonument();
+      if (ineOnly) this.status.textContent = scanMessage;
+      else this.loadMonument();
       window.addEventListener('camera-error', () => {
         this.status.textContent = 'Revisa el permiso de cámara en Safari.';
       });
@@ -107,7 +113,7 @@
           button.setAttribute('aria-pressed', String(active));
           byId(button.dataset.topic).object3D.visible = active;
         }
-        this.detail.textContent = details[topic];
+        this.detail.textContent = fichaIne[topic].detalle;
       };
       for (const button of buttons) {
         button.addEventListener('click', () => select(button.dataset.topic));

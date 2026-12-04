@@ -45,15 +45,18 @@
       if (event.persisted) location.reload();
     });
   </script>
-  <script src="./escena-ar.js?v=6"></script>
+  <script src="./ficha-ine.js"></script>
+  <script src="./escena-ar.js?v=7"></script>
 </head>
 <body>
   <header>
-    <h1>Práctica de realidad aumentada</h1>
+    <h1 id="experience-title">Práctica de realidad aumentada</h1>
     <p id="status" role="status">Permite la cámara y apunta a un patrón completo.</p>
     <nav aria-label="Material y otros modos">
       <a href="./patrones.html">Patrones para dibujar o imprimir</a>
-      <a href="./mano.html?v=5">Probar con mi mano</a>
+      <a id="all-patterns" href="./" hidden>Volver a todos los patrones</a>
+      <a href="./mano.html?v=6">Probar el monumento con mi mano</a>
+      <a href="./mano.html?modo=ine">Ver la INE con la mano</a>
       <a href="./vista-3d.html">Ver y girar sin marcador</a>
     </nav>
     <div id="monument-controls" class="controls" role="group" aria-label="Controles del monumento">
